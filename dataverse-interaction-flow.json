@@ -1,0 +1,368 @@
+{
+  "properties": {
+    "displayName": "Interaction Log Next Steps Notifier",
+    "connectionReferences": {
+      "shared_commondataserviceforapps": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "shared_commondataserviceforapps"
+        },
+        "api": {
+          "name": "shared_commondataserviceforapps"
+        }
+      },
+      "shared_office365": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "shared_office365"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
+      },
+      "shared_teams": {
+        "runtimeSource": "invoker",
+        "connection": {
+          "connectionReferenceLogicalName": "shared_teams"
+        },
+        "api": {
+          "name": "shared_teams"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        }
+      },
+      "triggers": {
+        "Recurrence": {
+          "type": "Recurrence",
+          "recurrence": {
+            "frequency": "Day",
+            "interval": 1,
+            "schedule": {
+              "hours": [
+                "7"
+              ],
+              "minutes": [
+                0
+              ]
+            },
+            "timeZone": "Eastern Standard Time"
+          }
+        }
+      },
+      "actions": {
+
+        "Compose_Today": {
+          "type": "Compose",
+          "inputs": "@{formatDateTime(utcNow(), 'yyyy-MM-dd')}",
+          "runAfter": {}
+        },
+
+        "Compose_Yesterday": {
+          "type": "Compose",
+          "inputs": "@{formatDateTime(addDays(utcNow(), -1), 'yyyy-MM-dd')}",
+          "runAfter": {}
+        },
+
+        "List_Interaction_Logs_Due_Today": {
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "ListRecords",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+            },
+            "parameters": {
+              "entityName": "clientop_interactionlogs",
+              "$filter": "@{concat('clientop_nextstepsduedate eq ', outputs('Compose_Today'))}"
+            },
+            "authentication": "@parameters('$authentication')"
+          },
+          "runAfter": {
+            "Compose_Today": [
+              "Succeeded"
+            ],
+            "Compose_Yesterday": [
+              "Succeeded"
+            ]
+          }
+        },
+
+        "Apply_to_Each_Due_Today": {
+          "type": "Foreach",
+          "foreach": "@body('List_Interaction_Logs_Due_Today')?['value']",
+          "actions": {
+
+            "Get_Recovery_Case_Today": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "clientop_recoverycases",
+                  "recordId": "@items('Apply_to_Each_Due_Today')?['_clientop_recoverycase_value']"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {}
+            },
+
+            "Get_Client_Today": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "contacts",
+                  "recordId": "@body('Get_Recovery_Case_Today')?['_clientop_client_value']"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Get_Recovery_Case_Today": [
+                  "Succeeded"
+                ]
+              }
+            },
+
+            "Get_Owner_Today": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "systemusers",
+                  "recordId": "@items('Apply_to_Each_Due_Today')?['_ownerid_value']"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {}
+            },
+
+            "Send_Email_Due_Today": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@body('Get_Owner_Today')?['internalemailaddress']",
+                  "emailMessage/Subject": "@{concat('Next Step Due Today — ', body('Get_Client_Today')?['fullname'])}",
+                  "emailMessage/Body": "<p>A next step is due <strong>today</strong> for the following client.</p><table><tr><td><strong>Client</strong></td><td>@{body('Get_Client_Today')?['fullname']}</td></tr><tr><td><strong>Next Steps</strong></td><td>@{items('Apply_to_Each_Due_Today')?['clientop_nextsteps']}</td></tr><tr><td><strong>Due Date</strong></td><td>@{items('Apply_to_Each_Due_Today')?['clientop_nextstepsduedate']}</td></tr></table>",
+                  "emailMessage/IsHtml": true
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Get_Client_Today": [
+                  "Succeeded"
+                ],
+                "Get_Owner_Today": [
+                  "Succeeded"
+                ]
+              }
+            },
+
+            "Send_Teams_Message_Due_Today": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_teams",
+                  "operationId": "CreateChatMessageWithBody",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                },
+                "parameters": {
+                  "poster": "Flow bot",
+                  "location": "Chat with Flow bot",
+                  "body/recipient": "@body('Get_Owner_Today')?['internalemailaddress']",
+                  "body/messageBody": "<p><strong>Next Step Due Today — @{body('Get_Client_Today')?['fullname']}</strong></p><table><tr><td><strong>Client</strong></td><td>@{body('Get_Client_Today')?['fullname']}</td></tr><tr><td><strong>Next Steps</strong></td><td>@{items('Apply_to_Each_Due_Today')?['clientop_nextsteps']}</td></tr><tr><td><strong>Due Date</strong></td><td>@{items('Apply_to_Each_Due_Today')?['clientop_nextstepsduedate']}</td></tr></table>"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Get_Client_Today": [
+                  "Succeeded"
+                ],
+                "Get_Owner_Today": [
+                  "Succeeded"
+                ]
+              }
+            }
+
+          },
+          "runAfter": {
+            "List_Interaction_Logs_Due_Today": [
+              "Succeeded"
+            ]
+          }
+        },
+
+        "List_Interaction_Logs_Overdue": {
+          "type": "OpenApiConnection",
+          "inputs": {
+            "host": {
+              "connectionName": "shared_commondataserviceforapps",
+              "operationId": "ListRecords",
+              "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+            },
+            "parameters": {
+              "entityName": "clientop_interactionlogs",
+              "$filter": "@{concat('clientop_nextstepsduedate eq ', outputs('Compose_Yesterday'))}"
+            },
+            "authentication": "@parameters('$authentication')"
+          },
+          "runAfter": {
+            "Apply_to_Each_Due_Today": [
+              "Succeeded",
+              "Failed",
+              "Skipped"
+            ]
+          }
+        },
+
+        "Apply_to_Each_Overdue": {
+          "type": "Foreach",
+          "foreach": "@body('List_Interaction_Logs_Overdue')?['value']",
+          "actions": {
+
+            "Get_Recovery_Case_Overdue": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "clientop_recoverycases",
+                  "recordId": "@items('Apply_to_Each_Overdue')?['_clientop_recoverycase_value']"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {}
+            },
+
+            "Get_Client_Overdue": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "contacts",
+                  "recordId": "@body('Get_Recovery_Case_Overdue')?['_clientop_client_value']"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Get_Recovery_Case_Overdue": [
+                  "Succeeded"
+                ]
+              }
+            },
+
+            "Get_Owner_Overdue": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_commondataserviceforapps",
+                  "operationId": "GetItem",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_commondataserviceforapps"
+                },
+                "parameters": {
+                  "entityName": "systemusers",
+                  "recordId": "@items('Apply_to_Each_Overdue')?['_ownerid_value']"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {}
+            },
+
+            "Send_Email_Overdue": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_office365",
+                  "operationId": "SendEmailV2",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                },
+                "parameters": {
+                  "emailMessage/To": "@body('Get_Owner_Overdue')?['internalemailaddress']",
+                  "emailMessage/Subject": "@{concat('Next Step Overdue — ', body('Get_Client_Overdue')?['fullname'])}",
+                  "emailMessage/Body": "<p>A next step is <strong>overdue</strong> for the following client.</p><table><tr><td><strong>Client</strong></td><td>@{body('Get_Client_Overdue')?['fullname']}</td></tr><tr><td><strong>Next Steps</strong></td><td>@{items('Apply_to_Each_Overdue')?['clientop_nextsteps']}</td></tr><tr><td><strong>Due Date</strong></td><td>@{items('Apply_to_Each_Overdue')?['clientop_nextstepsduedate']}</td></tr></table>",
+                  "emailMessage/IsHtml": true
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Get_Client_Overdue": [
+                  "Succeeded"
+                ],
+                "Get_Owner_Overdue": [
+                  "Succeeded"
+                ]
+              }
+            },
+
+            "Send_Teams_Message_Overdue": {
+              "type": "OpenApiConnection",
+              "inputs": {
+                "host": {
+                  "connectionName": "shared_teams",
+                  "operationId": "CreateChatMessageWithBody",
+                  "apiId": "/providers/Microsoft.PowerApps/apis/shared_teams"
+                },
+                "parameters": {
+                  "poster": "Flow bot",
+                  "location": "Chat with Flow bot",
+                  "body/recipient": "@body('Get_Owner_Overdue')?['internalemailaddress']",
+                  "body/messageBody": "<p><strong>Next Step Overdue — @{body('Get_Client_Overdue')?['fullname']}</strong></p><table><tr><td><strong>Client</strong></td><td>@{body('Get_Client_Overdue')?['fullname']}</td></tr><tr><td><strong>Next Steps</strong></td><td>@{items('Apply_to_Each_Overdue')?['clientop_nextsteps']}</td></tr><tr><td><strong>Due Date</strong></td><td>@{items('Apply_to_Each_Overdue')?['clientop_nextstepsduedate']}</td></tr></table>"
+                },
+                "authentication": "@parameters('$authentication')"
+              },
+              "runAfter": {
+                "Get_Client_Overdue": [
+                  "Succeeded"
+                ],
+                "Get_Owner_Overdue": [
+                  "Succeeded"
+                ]
+              }
+            }
+
+          },
+          "runAfter": {
+            "List_Interaction_Logs_Overdue": [
+              "Succeeded"
+            ]
+          }
+        }
+
+      }
+    }
+  }
+}
