@@ -1,0 +1,28 @@
+{
+  "profile": {
+    "name": "",
+    "title": "",
+    "notes": ""
+  },
+  "projects": [],
+  "certifications": [
+    {
+      "name": "Microsoft AB-410",
+      "status": "pursuing",
+      "target_date": "",
+      "progress_notes": []
+    },
+    {
+      "name": "Microsoft AB-100",
+      "status": "pursuing",
+      "target_date": "",
+      "progress_notes": []
+    }
+  ],
+  "skills": [],
+  "accomplishments": [],
+  "meta": {
+    "created": "2026-06-26T00:00:00+00:00",
+    "last_updated": "2026-06-26T00:00:00+00:00"
+  }
+}

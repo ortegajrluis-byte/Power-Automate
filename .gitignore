@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# Local working copy of the log (uncomment to keep your history private)
+# career_log.json
+career_log.json.tmp
+
+# Whisper model cache
+*.pt
